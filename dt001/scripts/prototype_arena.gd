@@ -7,6 +7,12 @@ const CombatLogger = preload("res://scripts/event_logger.gd")
 
 var state = State.new()
 var event_logger = CombatLogger.new()
+signal strike(radius: float, power: float)
+
+var basic_range := Config.BASIC_INTERACTION_RANGE
+var burst_range := Config.BURST_INTERACTION_RANGE
+var return_range := Config.REENTRY_TARGET_RANGE
+
 var player: Node2D
 var boss: Node2D
 var hud: CanvasLayer
@@ -63,6 +69,10 @@ var boss_attack := "Heavy"
 var sweep_direction := Vector2.RIGHT
 
 
+func room_title() -> String:
+	return "DT-001  /  战斗稳定性原型"
+
+
 func _ready() -> void:
 	font = load("res://assets/fonts/MicrosoftYaHei.ttc")
 	audio_player = AudioStreamPlayer.new()
@@ -86,7 +96,7 @@ func _ready() -> void:
 	state.recovery_completed.connect(_on_recovery_completed)
 	event_logger.open()
 	_reset_arena()
-	print("DT-001 已启动：J 普攻，可按住连击；K 法术；L 爆发；空格退出；R 重置；1～5 测试场景")
+	print("DT-005.5 · 遗忘庭院" if has_method("paint_enemy") else "DT-004.5 · 范围剑技" if has_method("_touch") else "DT-004.4 · 轻点出刀，长按蓄力，F8 改键" if has_method("_direction") else "DT-004 · 空格闪避，K 原地施法，R 重置" if _uses_dodge() else "DT-001 已启动：J 普攻，可按住连击；K 法术；L 爆发；空格退出；R 重置；1～5 测试场景")
 
 
 func _physics_process(delta: float) -> void:
@@ -132,9 +142,9 @@ func _handle_global_input() -> void:
 		infinite_energy = not infinite_energy
 	if Input.is_action_just_pressed("toggle_log"):
 		hud_script.show_log = not hud_script.show_log
-	if Input.is_action_just_pressed("toggle_combo"):
+	if not has_method("_direction") and Input.is_action_just_pressed("toggle_combo"):
 		hold_to_combo = not hold_to_combo
-		_show_banner("按住 J 自动连击：" + ("开启" if hold_to_combo else "关闭，请逐次按 J"))
+		_show_banner("按住 J 自动连击：" + ("开启" if hold_to_combo else "关闭，请逐次按攻击"))
 	if Input.is_action_just_pressed("toggle_spell_mode"):
 		spell_mode = "B" if spell_mode == "A" else "A"
 		_show_banner("K 模式：" + ("A 读招转换（仅 Boss 前摇期可重返）" if spell_mode == "A" else "B 冲回重返（随时可冲回第三段）"))
@@ -212,14 +222,22 @@ func _load_test(number: int) -> void:
 			_show_banner("测试五：敌方失稳｜J 接招，L 尝试结算")
 
 
+func _uses_dodge() -> bool:
+	return false
+
+
+func _spell_retreat_distance() -> float:
+	return Config.SPELL_RETREAT_DISTANCE
+
+
 func _handle_combat_input() -> void:
 	if Input.is_action_just_pressed("attack"):
 		buffered_attack = true
 	if Input.is_action_just_pressed("spell"):
 		_request_skill("Spell", 20, 8.0, Config.SPELL_INTERACTION_RANGE)
 	if Input.is_action_just_pressed("burst"):
-		_request_skill("Burst", 40, 35.0, Config.BURST_INTERACTION_RANGE)
-	if Input.is_action_just_pressed("exit"):
+		_request_skill("Burst", 40, 35.0, burst_range)
+	if not _uses_dodge() and Input.is_action_just_pressed("exit"):
 		_request_exit()
 	if buffered_attack and _can_start_action():
 		_start_next_attack()
@@ -259,7 +277,7 @@ func _start_next_attack(forced_step: int = 0) -> void:
 	action_pressure = 0.0
 	state.boss_recovery_locked = false
 	player.facing = (boss.position - player.position).normalized()
-	if player.position.distance_to(boss.position) <= Config.BASIC_INTERACTION_RANGE:
+	if _within(boss.position, basic_range):
 		player.position += player.facing * (6.0 if combo_step < 4 else 10.0)
 
 
@@ -267,8 +285,8 @@ func _begin_reentry_dash() -> void:
 	var to_boss: Vector2 = boss.position - player.position
 	var distance := to_boss.length()
 	reentry_target = player.position
-	if distance > Config.REENTRY_TARGET_RANGE:
-		reentry_target = boss.position - to_boss.normalized() * Config.REENTRY_TARGET_RANGE
+	if distance > return_range:
+		reentry_target = boss.position - to_boss.normalized() * return_range
 	reentry_target.x = clampf(reentry_target.x, Config.ARENA_RECT.position.x + 24.0, Config.ARENA_RECT.end.x - 24.0)
 	reentry_target.y = clampf(reentry_target.y, Config.ARENA_RECT.position.y + 24.0, Config.ARENA_RECT.end.y - 24.0)
 	spell_reentry_remaining = 0.0
@@ -313,7 +331,7 @@ func _request_skill(skill: String, cost: int, pressure: float, reach: float) -> 
 		spell_projectile_position = player.position + player.facing * 34.0
 		spell_projectile_direction = player.facing
 		spell_projectile_distance = 0.0
-		player.position -= player.facing * Config.SPELL_RETREAT_DISTANCE
+		player.position -= player.facing * _spell_retreat_distance()
 		_play_tone(650.0, 0.12)
 	else:
 		_play_tone(145.0, 0.20)
@@ -328,10 +346,13 @@ func _resolve_spell_mode() -> void:
 	if spell_read:
 		boss_telegraph_stretch = Config.SPELL_TELEGRAPH_STRETCH
 		spell_reentry_remaining = Config.SPELL_REENTRY_WINDOW
-		_show_banner("读招成功：Boss 前摇延长 0.35 秒，按 J 回第三段")
+		_show_banner("读招成功：Boss 前摇延长 0.35 秒，按攻击 回第三段")
 	else:
 		_show_banner("空转换：不在 Boss 前摇期，法术不提供第三段重返")
 
+
+func _within(p: Vector2, radius: float) -> bool:
+	return player.position.distance_to(p) <= radius
 
 func _tick_skill() -> void:
 	if current_action != "Burst" or action_hit:
@@ -339,8 +360,9 @@ func _tick_skill() -> void:
 	if action_elapsed < burst_windup:
 		return
 	action_hit = true
+	strike.emit(burst_range, action_pressure)
 	var can_hit: bool = state.boss_stability > 0.0 or state.boss_opportunity_remaining > 0.0
-	if player.position.distance_to(boss.position) <= Config.BURST_INTERACTION_RANGE and can_hit:
+	if _within(boss.position, burst_range) and can_hit:
 		state.boss_recovery_locked = true
 		var in_opportunity: bool = state.boss_opportunity_remaining > 0.0
 		if in_opportunity:
@@ -350,12 +372,12 @@ func _tick_skill() -> void:
 		boss.flash_remaining = 0.20
 		hit_stop_remaining = 0.10
 		camera_shake = 0.26
-		feedback_text = "机会结算！敌方重返稳定 -20" if in_opportunity else "爆发结算 · 稳定 -35"
+		feedback_text = "机会结算！敌方重返稳定 -20" if in_opportunity else "蓄力命中"
 		feedback_remaining = 0.75
 		feedback_position = boss.position + Vector2(-78, -82)
 		_play_tone(85.0, 0.28)
 	else:
-		_show_banner("爆发落空：需要靠近 Boss")
+		_show_banner("未命中首领 · 检查方向与距离")
 
 
 func _tick_spell_projectile(delta: float) -> void:
@@ -370,7 +392,7 @@ func _tick_spell_projectile(delta: float) -> void:
 		state.resolve_pressure("Boss", "Spell", 8.0, _spell_commitment_label())
 		boss.hit_pulse = 0.18
 		boss.flash_remaining = 0.12
-		feedback_text = "法术命中 · 已拉开距离"
+		feedback_text = "法术命中" if _spell_retreat_distance() == 0 else "法术命中 · 已拉开距离"
 		feedback_remaining = 0.65
 		feedback_position = boss.position + Vector2(-85, -75)
 		_play_tone(510.0, 0.13)
@@ -411,6 +433,15 @@ func _end_action() -> void:
 	buffered_attack = false
 
 
+func _basic_miss() -> String:
+	return "落空：再靠近一些"
+
+
+func _basic_rewards(data: Dictionary) -> void:
+	action_pressure = float(data.pressure)
+	player_energy = mini(100, player_energy + int(data.energy))
+
+
 func _tick_player_action(delta: float) -> void:
 	if current_action == "":
 		return
@@ -432,6 +463,8 @@ func _tick_player_action(delta: float) -> void:
 		return
 	var data: Dictionary = Config.ATTACKS[current_action]
 	var threshold := float(data.threshold)
+	if has_method("_direction") and threshold >= 0:
+		threshold = minf(threshold,action_duration*0.45)
 	if threshold >= 0.0 and action_elapsed >= threshold and not action_committed:
 		action_committed = true
 		state.set_exposure(str(data.exposure))
@@ -441,10 +474,10 @@ func _tick_player_action(delta: float) -> void:
 		_play_tone(660.0 if current_action == "A3" else 470.0, 0.14)
 	if not action_hit and action_elapsed >= action_duration * Config.HIT_PROGRESS:
 		action_hit = true
-		if player.position.distance_to(boss.position) <= Config.BASIC_INTERACTION_RANGE and state.boss_stability > 0.0:
+		strike.emit(basic_range, float(data.pressure))
+		if _within(boss.position, basic_range) and state.boss_stability > 0.0:
 			state.boss_recovery_locked = true
-			action_pressure = float(data.pressure)
-			player_energy = mini(100, player_energy + int(data.energy))
+			_basic_rewards(data)
 			state.resolve_pressure("Boss", current_action, action_pressure, _commitment_label())
 			boss.hit_pulse = 0.18
 			boss.flash_remaining = 0.12
@@ -455,7 +488,7 @@ func _tick_player_action(delta: float) -> void:
 			feedback_position = boss.position + Vector2(-48, -74)
 			_play_tone(410.0 + combo_step * 55.0, 0.06)
 		else:
-			feedback_text = "落空：再靠近一些"
+			feedback_text = _basic_miss()
 			feedback_remaining = 0.65
 			feedback_position = player.position + Vector2(-48, -64)
 	if action_elapsed >= action_duration:
@@ -555,8 +588,8 @@ func _apply_boss_sweep() -> void:
 	var angle := rad_to_deg(sweep_direction.angle_to(to_player))
 	if absf(angle) > Config.BOSS_SWEEP_HALF_ANGLE:
 		return
-	state.resolve_pressure("Player", "Sweep", Config.BOSS_SWEEP_PRESSURE, _commitment_label())
-	player_hp = maxf(0.0, player_hp - Config.BOSS_SWEEP_PRESSURE * Config.EXPOSURE_MULTIPLIERS[state.player_exposure])
+	if not _take_boss_hit("Sweep", Config.BOSS_SWEEP_PRESSURE, Config.BOSS_SWEEP_RANGE):
+		return
 	if player_hp <= 0.0:
 		_end_action()
 		defeat = true
@@ -598,12 +631,19 @@ func _followup_pressure() -> float:
 	return Config.BOSS_FOLLOWUP_PRESSURE if hard_damage else Config.BOSS_FOLLOWUP_PRESSURE_SOFT
 
 
+func _take_boss_hit(action: String, pressure: float, _radius: float) -> bool:
+	var exposure: String = state.player_exposure
+	state.resolve_pressure("Player", action, pressure, _commitment_label())
+	var damage := pressure * float(Config.EXPOSURE_MULTIPLIERS[exposure if _uses_dodge() else state.player_exposure])
+	player_hp = maxf(0.0, player_hp - damage)
+	return true
+
+
 func _apply_boss_pressure(action: String, pressure: float, label: String) -> void:
 	if player.position.distance_to(boss.position) > Config.BOSS_ATTACK_RANGE:
 		return
-	state.resolve_pressure("Player", action, pressure, _commitment_label())
-	var effective: float = pressure * Config.EXPOSURE_MULTIPLIERS[state.player_exposure]
-	player_hp = maxf(0.0, player_hp - effective)
+	if not _take_boss_hit(action, pressure, Config.BOSS_ATTACK_RANGE):
+		return
 	if player_hp <= 0.0:
 		_end_action()
 		defeat = true
@@ -684,7 +724,7 @@ func _commitment_label() -> String:
 	if current_action == "":
 		return "无"
 	if current_action == "Spell":
-		return "转换 / 后撤"
+		return "原地施法" if _spell_retreat_distance() == 0 else "转换 / 后撤"
 	if current_action == "Burst":
 		return "蓄力结算" if not action_hit else "爆发收招"
 	if current_action == "Reentry":
@@ -706,7 +746,7 @@ func _show_banner(text: String) -> void:
 
 
 func _play_tone(frequency: float, duration: float) -> void:
-	if audio_player == null:
+	if audio_player == null or DisplayServer.get_name() == "headless":
 		return
 	var generator := AudioStreamGenerator.new()
 	generator.mix_rate = 22050.0
@@ -722,12 +762,18 @@ func _play_tone(frequency: float, duration: float) -> void:
 
 
 func _draw() -> void:
+	_draw_floor()
+	_draw_attacks()
+
+func _draw_floor() -> void:
 	draw_style_box(_panel_style(Color("111824"), Color("29364a")), Config.ARENA_RECT)
 	_draw_walls()
 	for x in range(int(Config.ARENA_RECT.position.x) + 24, int(Config.ARENA_RECT.end.x) - 8, 40):
 		draw_line(Vector2(x, Config.ARENA_RECT.position.y + 16), Vector2(x, Config.ARENA_RECT.end.y - 16), Color(0.25, 0.32, 0.42, 0.08), 1.0)
 	for y in range(int(Config.ARENA_RECT.position.y) + 24, int(Config.ARENA_RECT.end.y) - 8, 40):
 		draw_line(Vector2(Config.ARENA_RECT.position.x + 16, y), Vector2(Config.ARENA_RECT.end.x - 16, y), Color(0.25, 0.32, 0.42, 0.08), 1.0)
+
+func _draw_attacks() -> void:
 	if boss_phase == "Telegraph":
 		if boss_attack == "Heavy":
 			var ratio := clampf(boss_phase_elapsed / _boss_windup(), 0.0, 1.0)
@@ -816,3 +862,4 @@ func _panel_style(background: Color, border: Color) -> StyleBoxFlat:
 	style.set_border_width_all(1)
 	style.set_corner_radius_all(8)
 	return style
+

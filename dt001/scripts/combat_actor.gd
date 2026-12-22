@@ -1,6 +1,7 @@
 class_name DTCombatActor
 extends Node2D
 
+var illustration := false
 var is_player := true
 var exposure := "Normal"
 var stability_label := "Stable"
@@ -22,6 +23,41 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if illustration and get_parent().has_method("paint_enemy"):
+		if not is_player:
+			var room=get_parent()
+			room.paint_enemy(self,draw_offset,0,facing,room.boss_phase_elapsed/room._boss_windup() if room.boss_phase=="Telegraph" else 0.0,flash_remaining>0)
+		return
+	if illustration:
+		if is_player:
+			var room = get_parent()
+			var move := action
+			var t := action_progress / maxf(action_duration,0.01)
+			if room.has_method("_direction") and move=="Burst":
+				t = minf(1.0,action_progress*0.55/room.burst_windup)
+			if room.state.player_break_remaining > 0:
+				move = "Break"
+			elif room.has_method("_direction") and room.thrust>0:
+				move="Rush"
+			elif room.rush > 0:
+				move = "Rush"
+			elif room.since_dash < room.DASH_TIME:
+				move = "Dash"
+			elif flash_remaining > 0.07:
+				move = "Hurt"
+			elif move=="" and room.has_method("_direction"):
+				move="Charge" if room.held else ("Stride" if room._move_input()!=Vector2.ZERO else "Sheath")
+			elif move == "" and Input.get_vector("move_left","move_right","move_up","move_down").length() > 0.1:
+				move = "Walk"
+			preload("res://scripts/swordsman.gd").pose(self,draw_offset,facing,move,t,room.elapsed)
+			return
+		var swing := 0.0
+		if is_player and action != "":
+			swing = clampf(action_progress / maxf(action_duration,0.01),0,1)
+		elif not is_player and get_parent().boss_phase == "Telegraph":
+			swing = get_parent().boss_phase_elapsed / get_parent()._boss_windup()
+		preload("res://scripts/knight.gd").paint(self,draw_offset,0 if is_player else 1,facing,get_parent().elapsed,swing,flash_remaining > 0,stability_label == "Break")
+		return
 	draw_set_transform(draw_offset)
 	var base_color := Color("5bc0eb") if is_player else Color("da655f")
 	if is_player and exposure == "High":
